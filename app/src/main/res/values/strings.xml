@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Applockify</string>
+    <string name="accessibility_service_name">Applockify App Locker Service</string>
+    <string name="accessibility_service_description">Monitors when protected applications are launched and enforces device security lock.</string>
+    <string name="powered_by">Powered by : HaldarAi</string>
+</resources>

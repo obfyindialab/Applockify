@@ -1,0 +1,6 @@
+{
+  "name": "Applockify",
+  "description": "Production-quality offline-first Android App Locker protecting apps with device biometric and credential security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
