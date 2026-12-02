@@ -56,3 +56,6 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.accessibilityservice.AccessibilityService
 
+# Ktor (pulled in by firebase-ai) checks JVM management APIs not present on Android
+-dontwarn java.lang.management.ManagementFactory
+-dontwarn java.lang.management.RuntimeMXBean

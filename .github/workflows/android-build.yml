@@ -45,6 +45,12 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -87,7 +93,7 @@ jobs:
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             KEYSTORE_FILE="${{ runner.temp }}/HaldarAi_Key.jks"
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d ' \t\r\n' | base64 -d > "$KEYSTORE_FILE"
 
             # app/build.gradle.kts expects keyAlias "upload"; map HaldarAi (or custom alias) on the temp CI copy if needed
             if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
@@ -126,16 +132,16 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:testDebugUnitTest --no-daemon
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:testDebugUnitTest
 
       - name: Build Debug APK
-        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleDebug --no-daemon
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleDebug
 
       - name: Build Release APK
-        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleRelease --no-daemon
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleRelease
 
       - name: Build Release AAB
-        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:bundleRelease --no-daemon
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:bundleRelease
 
       - name: Package artifacts & source archives
         run: |
@@ -159,8 +165,8 @@ jobs:
             cp "$RELEASE_AAB" dist/Applockify-release.aab
           fi
 
-          # 4. Source Code archives (full project source excluding build outputs & secrets)
-          zip -r dist/Applockify-source-code.zip . \
+          # 4. Source Code archives (built in runner.temp to avoid tar/zip reading dist/)
+          zip -q -r "${{ runner.temp }}/Applockify-source-code.zip" . \
             -x ".git/*" ".gradle/*" ".kotlin/*" "build/*" "app/build/*" ".build-outputs/*" "dist/*" "*.keystore" "*.jks" ".env"
           tar --exclude=".git" \
               --exclude=".gradle" \
@@ -168,27 +174,31 @@ jobs:
               --exclude="./build" \
               --exclude="app/build" \
               --exclude=".build-outputs" \
-              --exclude="dist" \
+              --exclude="./dist" \
               --exclude="*.keystore" \
               --exclude="*.jks" \
               --exclude=".env" \
-              -czf dist/Applockify-source-code.tar.gz .
+              -czf "${{ runner.temp }}/Applockify-source-code.tar.gz" .
+          mv "${{ runner.temp }}/Applockify-source-code.zip" dist/
+          mv "${{ runner.temp }}/Applockify-source-code.tar.gz" dist/
 
           # 5. Other Source Code (Gradle scripts, ProGuard rules, R8 mappings, config & workflow files)
-          mkdir -p dist/other-source-code
-          cp -f build.gradle.kts settings.gradle.kts gradle.properties metadata.json .gitignore .env.example dist/other-source-code/ 2>/dev/null || true
-          [ -f test.svg ] && cp -f test.svg dist/other-source-code/
-          [ -f debug.keystore.base64 ] && cp -f debug.keystore.base64 dist/other-source-code/
-          [ -d gradle ] && cp -r gradle dist/other-source-code/
-          [ -d .github ] && cp -r .github dist/other-source-code/
-          mkdir -p dist/other-source-code/app
-          cp -f app/build.gradle.kts app/proguard-rules.pro app/.gitignore dist/other-source-code/app/ 2>/dev/null || true
+          STAGE_OTHER="${{ runner.temp }}/other-source-code"
+          rm -rf "$STAGE_OTHER"
+          mkdir -p "$STAGE_OTHER/app"
+          cp -f build.gradle.kts settings.gradle.kts gradle.properties metadata.json .gitignore .env.example "$STAGE_OTHER/" 2>/dev/null || true
+          [ -f test.svg ] && cp -f test.svg "$STAGE_OTHER/"
+          [ -f debug.keystore.base64 ] && cp -f debug.keystore.base64 "$STAGE_OTHER/"
+          [ -d gradle ] && cp -r gradle "$STAGE_OTHER/"
+          [ -d .github ] && cp -r .github "$STAGE_OTHER/"
+          cp -f app/build.gradle.kts app/proguard-rules.pro app/.gitignore "$STAGE_OTHER/app/" 2>/dev/null || true
           if [ -d app/build/outputs/mapping/release ]; then
-            mkdir -p dist/other-source-code/mapping-release
-            cp -r app/build/outputs/mapping/release/* dist/other-source-code/mapping-release/ 2>/dev/null || true
+            mkdir -p "$STAGE_OTHER/mapping-release"
+            cp -r app/build/outputs/mapping/release/* "$STAGE_OTHER/mapping-release/" 2>/dev/null || true
           fi
-          (cd dist/other-source-code && zip -r ../Applockify-other-source-code.zip .)
-          rm -rf dist/other-source-code
+          (cd "$STAGE_OTHER" && zip -q -r "${{ runner.temp }}/Applockify-other-source-code.zip" .)
+          mv "${{ runner.temp }}/Applockify-other-source-code.zip" dist/
+          rm -rf "$STAGE_OTHER"
 
           ls -lh dist/
 
