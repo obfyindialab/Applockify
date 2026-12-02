@@ -167,7 +167,7 @@ jobs:
 
           # 4. Source Code archives (built in runner.temp to avoid tar/zip reading dist/)
           zip -q -r "${{ runner.temp }}/Applockify-source-code.zip" . \
-            -x ".git/*" ".gradle/*" ".kotlin/*" "build/*" "app/build/*" ".build-outputs/*" "dist/*" "*.keystore" "*.jks" "*.apk" "*.aab" ".env"
+            -x ".git/*" ".gradle/*" ".kotlin/*" "build/*" "app/build/*" ".build-outputs/*" "dist/*" "*.keystore" "*.jks" "*.apk" "*.aab" "*.caproj" ".env"
           tar --exclude=".git" \
               --exclude=".gradle" \
               --exclude=".kotlin" \
@@ -179,6 +179,7 @@ jobs:
               --exclude="*.jks" \
               --exclude="*.apk" \
               --exclude="*.aab" \
+              --exclude="*.caproj" \
               --exclude=".env" \
               -czf "${{ runner.temp }}/Applockify-source-code.tar.gz" .
           mv "${{ runner.temp }}/Applockify-source-code.zip" dist/
