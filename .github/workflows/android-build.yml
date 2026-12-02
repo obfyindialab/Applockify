@@ -1,0 +1,244 @@
+name: Android Build & Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish a GitHub Release with APK, AAB, and source archives"
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: "Release tag name (used when publishing a GitHub Release manually)"
+        required: false
+        default: "v1.0.0"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build APKs, AAB & Source Archives
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Resolve Gradle command
+        id: gradle-cmd
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
+          else
+            echo "cmd=gradle" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Prepare release signing config
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${{ runner.temp }}/HaldarAi_Key.jks"
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+
+            # app/build.gradle.kts expects keyAlias "upload"; map HaldarAi (or custom alias) on the temp CI copy if needed
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              SOURCE_ALIAS="${SECRET_KEY_ALIAS:-HaldarAi}"
+              if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" -alias "$SOURCE_ALIAS" >/dev/null 2>&1; then
+                SOURCE_ALIAS=$(keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SECRET_STORE_PASSWORD" | awk -F', ' '/PrivateKeyEntry/{print $1; exit}')
+              fi
+              if [ -n "$SOURCE_ALIAS" ]; then
+                keytool -changealias \
+                  -keystore "$KEYSTORE_FILE" \
+                  -storepass "$SECRET_STORE_PASSWORD" \
+                  -alias "$SOURCE_ALIAS" \
+                  -keypass "$SECRET_KEY_PASSWORD" \
+                  -destalias upload
+              fi
+            fi
+
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD secrets are not set. Generating a temporary CI keystore for release signing."
+            TEMP_PASS="ci-temp-release-pass"
+            keytool -genkeypair -v \
+              -keystore "${{ runner.temp }}/ci-release-key.jks" \
+              -storepass "$TEMP_PASS" \
+              -alias upload \
+              -keypass "$TEMP_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Subhojit Haldar, OU=HaldarAi, O=HaldarAi, L=Hooghly, ST=West Bengal, C=IN"
+            echo "KEYSTORE_PATH=${{ runner.temp }}/ci-release-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run unit tests
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:testDebugUnitTest --no-daemon
+
+      - name: Build Debug APK
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleDebug --no-daemon
+
+      - name: Build Release APK
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:assembleRelease --no-daemon
+
+      - name: Build Release AAB
+        run: ${{ steps.gradle-cmd.outputs.cmd }} :app:bundleRelease --no-daemon
+
+      - name: Package artifacts & source archives
+        run: |
+          mkdir -p dist
+
+          # 1. Debug APK
+          DEBUG_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          if [ -n "$DEBUG_APK" ]; then
+            cp "$DEBUG_APK" dist/Applockify-debug.apk
+          fi
+
+          # 2. Release APK
+          RELEASE_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -n "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" dist/Applockify-release.apk
+          fi
+
+          # 3. Release AAB
+          RELEASE_AAB=$(find app/build/outputs/bundle/release -name "*.aab" | head -n 1)
+          if [ -n "$RELEASE_AAB" ]; then
+            cp "$RELEASE_AAB" dist/Applockify-release.aab
+          fi
+
+          # 4. Source Code archives (full project source excluding build outputs & secrets)
+          zip -r dist/Applockify-source-code.zip . \
+            -x ".git/*" ".gradle/*" ".kotlin/*" "build/*" "app/build/*" ".build-outputs/*" "dist/*" "*.keystore" "*.jks" ".env"
+          tar --exclude=".git" \
+              --exclude=".gradle" \
+              --exclude=".kotlin" \
+              --exclude="./build" \
+              --exclude="app/build" \
+              --exclude=".build-outputs" \
+              --exclude="dist" \
+              --exclude="*.keystore" \
+              --exclude="*.jks" \
+              --exclude=".env" \
+              -czf dist/Applockify-source-code.tar.gz .
+
+          # 5. Other Source Code (Gradle scripts, ProGuard rules, R8 mappings, config & workflow files)
+          mkdir -p dist/other-source-code
+          cp -f build.gradle.kts settings.gradle.kts gradle.properties metadata.json .gitignore .env.example dist/other-source-code/ 2>/dev/null || true
+          [ -f test.svg ] && cp -f test.svg dist/other-source-code/
+          [ -f debug.keystore.base64 ] && cp -f debug.keystore.base64 dist/other-source-code/
+          [ -d gradle ] && cp -r gradle dist/other-source-code/
+          [ -d .github ] && cp -r .github dist/other-source-code/
+          mkdir -p dist/other-source-code/app
+          cp -f app/build.gradle.kts app/proguard-rules.pro app/.gitignore dist/other-source-code/app/ 2>/dev/null || true
+          if [ -d app/build/outputs/mapping/release ]; then
+            mkdir -p dist/other-source-code/mapping-release
+            cp -r app/build/outputs/mapping/release/* dist/other-source-code/mapping-release/ 2>/dev/null || true
+          fi
+          (cd dist/other-source-code && zip -r ../Applockify-other-source-code.zip .)
+          rm -rf dist/other-source-code
+
+          ls -lh dist/
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: dist/Applockify-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: dist/Applockify-release.apk
+          if-no-files-found: error
+
+      - name: Upload Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-aab
+          path: dist/Applockify-release.aab
+          if-no-files-found: error
+
+      - name: Upload Source Code
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-code
+          path: |
+            dist/Applockify-source-code.zip
+            dist/Applockify-source-code.tar.gz
+          if-no-files-found: error
+
+      - name: Upload Other Source Code
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-source-code
+          path: dist/Applockify-other-source-code.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            dist/Applockify-debug.apk
+            dist/Applockify-release.apk
+            dist/Applockify-release.aab
+            dist/Applockify-source-code.zip
+            dist/Applockify-source-code.tar.gz
+            dist/Applockify-other-source-code.zip
