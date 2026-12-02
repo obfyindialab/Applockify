@@ -190,7 +190,6 @@ jobs:
           rm -rf "$STAGE_OTHER"
           mkdir -p "$STAGE_OTHER/app"
           cp -f build.gradle.kts settings.gradle.kts gradle.properties metadata.json .gitignore .env.example "$STAGE_OTHER/" 2>/dev/null || true
-          [ -f test.svg ] && cp -f test.svg "$STAGE_OTHER/"
           [ -f debug.keystore.base64 ] && cp -f debug.keystore.base64 "$STAGE_OTHER/"
           [ -d gradle ] && cp -r gradle "$STAGE_OTHER/"
           [ -d .github ] && cp -r .github "$STAGE_OTHER/"
