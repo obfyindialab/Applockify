@@ -115,15 +115,17 @@ jobs:
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
           else
-            echo "::notice::RELEASE_KEYSTORE_BASE64 secret not set. Signing release artifacts with the test keystore (debug.keystore)."
-            TEST_RELEASE_KS="${{ runner.temp }}/test-release.keystore"
-            cp debug.keystore "$TEST_RELEASE_KS"
-            keytool -changealias \
+            echo "::notice::RELEASE_KEYSTORE_BASE64 secret not set. Generating a test release keystore for release signing."
+            TEST_RELEASE_KS="${{ runner.temp }}/my-upload-key.jks"
+            keytool -genkeypair -v \
               -keystore "$TEST_RELEASE_KS" \
               -storepass android \
-              -alias androiddebugkey \
+              -alias upload \
               -keypass android \
-              -destalias upload
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Applockify Test Release, OU=Release, O=Applockify, C=US"
             echo "KEYSTORE_PATH=$TEST_RELEASE_KS" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
