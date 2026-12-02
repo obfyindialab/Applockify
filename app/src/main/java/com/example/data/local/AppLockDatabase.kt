@@ -19,7 +19,7 @@ abstract class AppLockDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppLockDatabase::class.java,
                     "applockify_database"
-                ).fallbackToDestructiveMigration().build()
+                ).fallbackToDestructiveMigration(dropAllTables = true).build()
                 INSTANCE = instance
                 instance
             }

@@ -119,8 +119,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.getAppsFlow().collectLatest { apps ->
                 _uiState.update { state ->
                     val filtered = applyFilterAndSort(apps, state.searchQuery, state.selectedFilter, state.sortOrder)
-                    val updatedSelectedDetails = if (state.currentScreen is Screen.AppDetails) {
-                        apps.find { it.packageName == (state.currentScreen as Screen.AppDetails).packageName }
+                    val currentScreen = state.currentScreen
+                    val updatedSelectedDetails = if (currentScreen is Screen.AppDetails) {
+                        apps.find { it.packageName == currentScreen.packageName }
                     } else null
 
                     state.copy(
